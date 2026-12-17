@@ -19,7 +19,7 @@ check() {
 }
 
 echo "Container health"
-for service in kafka minio postgres grafana; do
+for service in kafka minio postgres grafana producer; do
     check "$service is healthy" \
         bash -c "[ \"\$(docker inspect -f '{{.State.Health.Status}}' $service)\" = healthy ]"
 done

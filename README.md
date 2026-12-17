@@ -1,7 +1,7 @@
 # Real-time Crypto Streaming Data Pipeline
 
-> **Status: work in progress (Phase 1 of 7: infrastructure).** The producer,
-> Spark jobs and dashboard are added in later phases. The full README is
+> **Status: work in progress (Phase 2 of 7: producer).** The Spark jobs and
+> dashboard are added in later phases. The full README is
 > written in Phase 7.
 
 An end-to-end streaming pipeline: Binance WebSocket trades for BTC/USDT,
@@ -34,7 +34,7 @@ flowchart TD
 
 All images run on arm64 (Apple Silicon) and amd64.
 
-## Quick start (Phase 1)
+## Quick start
 
 Requirements: Docker with Compose v2, about 4 GB of free memory for Docker, `make`.
 
@@ -52,6 +52,33 @@ make check   # verifies health, topics, bucket, tables and the Grafana datasourc
 | Kafka (from the host) | `localhost:9094` |
 
 `make reset` stops everything and deletes all volumes.
+
+### Producer
+
+The producer starts with the stack and streams live trades from Binance.
+
+```bash
+make logs s=producer   # JSON logs, with throughput stats every 30 s
+make consume n=5       # latest trade messages with key and partition
+make dlq               # messages rejected by validation
+```
+
+Offline mode replays a deterministic stream (fixed seed) that includes
+duplicates, late events and invalid messages:
+
+```bash
+PRODUCER_SOURCE=sample docker compose up -d producer
+```
+
+### Tests
+
+Tests run in a Python 3.11 container, so the host Python version does not matter.
+
+```bash
+make test-unit          # no running stack needed
+make test-integration   # needs `make up`
+make lint
+```
 
 ## License
 

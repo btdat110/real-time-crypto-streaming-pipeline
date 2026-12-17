@@ -60,6 +60,37 @@ services:
     entrypoint: ["/bin/bash", "/scripts/create_topics.sh"]
     restart: "no"
 
+  producer:
+    build:
+      context: ./producer
+    image: crypto-pipeline/producer:0.1.0
+    container_name: producer
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TRADES_TOPIC: ${KAFKA_TRADES_TOPIC:?}
+      KAFKA_DLQ_TOPIC: ${KAFKA_DLQ_TOPIC:?}
+      SYMBOLS: ${SYMBOLS:-BTCUSDT,ETHUSDT,SOLUSDT}
+      PRODUCER_SOURCE: ${PRODUCER_SOURCE:-binance}
+      BINANCE_WS_BASE_URL: ${BINANCE_WS_BASE_URL:-wss://stream.binance.com:9443}
+      RECONNECT_INITIAL_DELAY_S: ${RECONNECT_INITIAL_DELAY_S:-1}
+      RECONNECT_MAX_DELAY_S: ${RECONNECT_MAX_DELAY_S:-60}
+      SAMPLE_SEED: ${SAMPLE_SEED:-42}
+      SAMPLE_EVENTS_PER_SECOND: ${SAMPLE_EVENTS_PER_SECOND:-50}
+      SAMPLE_MAX_EVENTS: ${SAMPLE_MAX_EVENTS:-0}
+      SAMPLE_DUPLICATE_RATE: ${SAMPLE_DUPLICATE_RATE:-0.02}
+      SAMPLE_LATE_RATE: ${SAMPLE_LATE_RATE:-0.01}
+      SAMPLE_INVALID_RATE: ${SAMPLE_INVALID_RATE:-0.005}
+      STATS_INTERVAL_S: ${STATS_INTERVAL_S:-30}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    # SIGTERM triggers a graceful shutdown that flushes for up to 30 s.
+    stop_grace_period: 40s
+    # Exit code 0 means a requested stop (or a finished sample run), so only
+    # crashes are restarted.
+    restart: on-failure
+
   minio:
     build:
       context: ./infra/minio

@@ -16,8 +16,17 @@ create_topic() {
         --replication-factor 1 \
         --config cleanup.policy=delete \
         --config retention.ms="$retention_ms"
-    # --if-not-exists does not update an existing topic, so apply retention
-    # again in case it was changed in .env.
+    # --if-not-exists does not change an existing topic. Partitions are not
+    # changed automatically: adding partitions remaps keys to new partitions,
+    # which breaks per-symbol ordering for data already in the topic.
+    local actual
+    actual=$("$TOPICS_BIN" --bootstrap-server "$BOOTSTRAP" --describe --topic "$name" \
+        | sed -n 's/.*PartitionCount: *\([0-9]*\).*/\1/p')
+    if [ "$actual" != "$partitions" ]; then
+        echo "WARNING: topic $name has $actual partitions, configured $partitions." >&2
+        echo "         Recreate the topic (make reset) or alter it deliberately." >&2
+    fi
+    # Retention is safe to change at any time, so apply it on every run.
     /opt/kafka/bin/kafka-configs.sh --bootstrap-server "$BOOTSTRAP" --alter \
         --entity-type topics --entity-name "$name" \
         --add-config retention.ms="$retention_ms" >/dev/null
