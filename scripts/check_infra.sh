@@ -19,7 +19,7 @@ check() {
 }
 
 echo "Container health"
-for service in kafka minio postgres grafana producer; do
+for service in kafka minio postgres grafana producer spark; do
     check "$service is healthy" \
         bash -c "[ \"\$(docker inspect -f '{{.State.Health.Status}}' $service)\" = healthy ]"
 done
@@ -44,11 +44,17 @@ check "bucket $MINIO_BUCKET exists" \
     docker exec -e "MC_HOST_lake=http://$MINIO_ROOT_USER:$MINIO_ROOT_PASSWORD@localhost:9000" \
         minio mc ls "lake/$MINIO_BUCKET"
 
+# The probe object is overwritten on every run, so nothing needs deleting.
+check "Spark access key can write to $MINIO_BUCKET but cannot create buckets" \
+    bash -c "docker exec -e MC_HOST_spark=http://$MINIO_SPARK_ACCESS_KEY:$MINIO_SPARK_SECRET_KEY@localhost:9000 \
+        minio sh -c 'echo ok | mc pipe spark/$MINIO_BUCKET/_healthcheck/probe >/dev/null \
+                     && ! mc mb spark/bucket-spark-must-not-create 2>/dev/null'"
+
 echo "PostgreSQL"
-check "tables ohlcv_metrics and streaming_query_metrics exist" \
+check "tables ohlcv_metrics, streaming_query_metrics, sink_commit_metrics exist" \
     bash -c "[ \"\$(docker exec postgres psql -U $POSTGRES_USER -d $POSTGRES_DB -tAc \
         \"select count(*) from information_schema.tables where table_schema='public' \
-          and table_name in ('ohlcv_metrics','streaming_query_metrics')\")\" = 2 ]"
+          and table_name in ('ohlcv_metrics','streaming_query_metrics','sink_commit_metrics')\")\" = 3 ]"
 # Asks Postgres for the privileges directly: a failed test INSERT would not
 # prove anything, since it could fail on a NOT NULL constraint instead.
 check "grafana reader logs in with SELECT and without INSERT/UPDATE/DELETE" \
@@ -56,6 +62,14 @@ check "grafana reader logs in with SELECT and without INSERT/UPDATE/DELETE" \
         -U $GRAFANA_DB_USER -d $POSTGRES_DB -tAc \
         \"select has_table_privilege('ohlcv_metrics','SELECT')::text || ',' || \
                 has_table_privilege('ohlcv_metrics','INSERT,UPDATE,DELETE')::text\")\" = 'true,false' ]"
+
+check "spark writer can upsert metrics but cannot DELETE or create tables" \
+    bash -c "[ \"\$(docker exec -e PGPASSWORD=$SPARK_DB_PASSWORD postgres psql -h localhost \
+        -U $SPARK_DB_USER -d $POSTGRES_DB -tAc \
+        \"select bool_and(has_table_privilege(t,'SELECT,INSERT,UPDATE'))::text || ',' || \
+                bool_or(has_table_privilege(t,'DELETE'))::text || ',' || \
+                has_schema_privilege('public','CREATE')::text from unnest(array[ \
+                'ohlcv_metrics','streaming_query_metrics','sink_commit_metrics']) as t\")\" = 'true,false,false' ]"
 
 echo "Grafana"
 check "datasource CryptoPostgres connects" \

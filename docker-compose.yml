@@ -91,6 +91,58 @@ services:
     # crashes are restarted.
     restart: on-failure
 
+  spark:
+    build:
+      context: ./spark
+    image: crypto-pipeline/spark:0.1.0
+    container_name: spark
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    environment:
+      # collect() turns timestamps into local time of the Python process.
+      TZ: UTC
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TRADES_TOPIC: ${KAFKA_TRADES_TOPIC:?}
+      KAFKA_DLQ_TOPIC: ${KAFKA_DLQ_TOPIC:?}
+      SYMBOLS: ${SYMBOLS:-BTCUSDT,ETHUSDT,SOLUSDT}
+      KAFKA_STARTING_OFFSETS: ${KAFKA_STARTING_OFFSETS:-earliest}
+      KAFKA_MAX_OFFSETS_PER_TRIGGER: ${KAFKA_MAX_OFFSETS_PER_TRIGGER:-100000}
+      KAFKA_FAIL_ON_DATA_LOSS: ${KAFKA_FAIL_ON_DATA_LOSS:-false}
+      WATERMARK_DELAY: ${WATERMARK_DELAY:-1 minute}
+      AGGREGATE_TRIGGER_INTERVAL: ${AGGREGATE_TRIGGER_INTERVAL:-10 seconds}
+      DLQ_TRIGGER_INTERVAL: ${DLQ_TRIGGER_INTERVAL:-30 seconds}
+      AGGREGATE_SINK: ${AGGREGATE_SINK:-postgres}
+      LAKE_TRIGGER_INTERVAL: ${LAKE_TRIGGER_INTERVAL:-5 minutes}
+      LAKE_RAW_PREFIX: ${LAKE_RAW_PREFIX:-raw/trades}
+      MINIO_BUCKET: ${MINIO_BUCKET:?}
+      S3_ENDPOINT: http://minio:9000
+      MINIO_SPARK_ACCESS_KEY: ${MINIO_SPARK_ACCESS_KEY:?}
+      MINIO_SPARK_SECRET_KEY: ${MINIO_SPARK_SECRET_KEY:?}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:?}
+      SPARK_DB_USER: ${SPARK_DB_USER:?}
+      SPARK_DB_PASSWORD: ${SPARK_DB_PASSWORD:?}
+      SPARK_MASTER: ${SPARK_MASTER:-local[*]}
+      SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-2g}
+      SPARK_SHUFFLE_PARTITIONS: ${SPARK_SHUFFLE_PARTITIONS:-6}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "127.0.0.1:${SPARK_UI_PORT:-4040}:4040"
+    volumes:
+      # Checkpoints (Kafka offsets + aggregation state) must outlive the
+      # container, otherwise a restart would lose state and reread from scratch.
+      - spark-checkpoints:/opt/spark/checkpoints
+    # The JVM needs headroom above the 2 GB driver heap.
+    mem_limit: 3g
+    stop_grace_period: 60s
+    restart: on-failure
+
   minio:
     build:
       context: ./infra/minio
@@ -123,8 +175,11 @@ services:
       # appear on the command line.
       MC_HOST_lake: http://${MINIO_ROOT_USER}:${MINIO_ROOT_PASSWORD}@minio:9000
       MINIO_BUCKET: ${MINIO_BUCKET:?}
-    entrypoint: ["/bin/sh", "-c"]
-    command: ["mc mb --ignore-existing lake/$${MINIO_BUCKET} && mc ls lake"]
+      MINIO_SPARK_ACCESS_KEY: ${MINIO_SPARK_ACCESS_KEY:?}
+      MINIO_SPARK_SECRET_KEY: ${MINIO_SPARK_SECRET_KEY:?}
+    volumes:
+      - ./scripts/init_minio.sh:/scripts/init_minio.sh:ro
+    entrypoint: ["/bin/sh", "/scripts/init_minio.sh"]
     restart: "no"
 
   postgres:
@@ -134,6 +189,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:?}
       POSTGRES_USER: ${POSTGRES_USER:?}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      SPARK_DB_USER: ${SPARK_DB_USER:?}
+      SPARK_DB_PASSWORD: ${SPARK_DB_PASSWORD:?}
       GRAFANA_DB_USER: ${GRAFANA_DB_USER:?}
       GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?}
     ports:
@@ -179,6 +236,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  spark-checkpoints:
   kafka-data:
   minio-data:
   postgres-data:

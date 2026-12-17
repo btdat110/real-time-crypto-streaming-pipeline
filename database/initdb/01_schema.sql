@@ -66,6 +66,14 @@ CREATE TABLE IF NOT EXISTS streaming_query_metrics (
     -- Spark keeps offsets in its checkpoint, not in a Kafka consumer group, so
     -- kafka-consumer-groups.sh cannot show this lag.
     kafka_lag_messages       BIGINT,
+    -- Rows the sink reported as written. NULL when the sink does not report
+    -- it (foreachBatch reports -1, stored as NULL).
+    num_output_rows          BIGINT,
+    -- Keys held in the state stores (dedup + windows) and late rows dropped
+    -- because they arrived behind the watermark.
+    state_rows               BIGINT,
+    rows_dropped_by_watermark BIGINT,
+    -- NULL until the query has seen event-time data.
     watermark                TIMESTAMPTZ,
     recorded_at              TIMESTAMPTZ  NOT NULL DEFAULT now(),
 
@@ -76,3 +84,25 @@ CREATE TABLE IF NOT EXISTS streaming_query_metrics (
 
 CREATE INDEX IF NOT EXISTS ix_streaming_query_metrics_name_ts
     ON streaming_query_metrics (query_name, batch_timestamp DESC);
+
+-- One row per micro-batch the Postgres sink committed, written in the same
+-- transaction as the bars. It exists only if the bars of that batch are
+-- visible, so committed_at - newest_trade_time is the age of the newest trade
+-- at the moment a dashboard could first see it (trade -> Postgres latency).
+CREATE TABLE IF NOT EXISTS sink_commit_metrics (
+    query_name         TEXT         NOT NULL,
+    batch_id           BIGINT       NOT NULL,
+    rows_written       INTEGER      NOT NULL,
+    -- Newest and oldest last_trade_time among the bars this batch changed.
+    newest_trade_time  TIMESTAMPTZ  NOT NULL,
+    oldest_trade_time  TIMESTAMPTZ  NOT NULL,
+    committed_at       TIMESTAMPTZ  NOT NULL,
+    -- How many times this batch was committed. Above 1 means Spark replayed
+    -- it after a failure that came after the commit (at-least-once made visible).
+    attempts           INTEGER      NOT NULL DEFAULT 1,
+
+    CONSTRAINT pk_sink_commit_metrics PRIMARY KEY (query_name, batch_id)
+);
+
+CREATE INDEX IF NOT EXISTS ix_sink_commit_metrics_committed_at
+    ON sink_commit_metrics (committed_at DESC);

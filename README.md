@@ -1,8 +1,9 @@
 # Real-time Crypto Streaming Data Pipeline
 
-> **Status: work in progress (Phase 2 of 7: producer).** The Spark jobs and
-> dashboard are added in later phases. The full README is
-> written in Phase 7.
+> **Status: work in progress (Phase 5 of 7: monitoring).** Raw trades land
+> in the MinIO data lake, OHLCV bars and pipeline metrics in PostgreSQL, and
+> a provisioned Grafana dashboard shows both. The full README is written in
+> Phase 7.
 
 An end-to-end streaming pipeline: Binance WebSocket trades for BTC/USDT,
 ETH/USDT and SOL/USDT go through Kafka (KRaft) into PySpark Structured
@@ -47,6 +48,7 @@ make check   # verifies health, topics, bucket, tables and the Grafana datasourc
 | Service | URL |
 |---|---|
 | Grafana | http://localhost:3001 |
+| Spark UI (streaming query statistics) | http://localhost:4040 |
 | MinIO console | http://localhost:9001 |
 | PostgreSQL | `localhost:15432` |
 | Kafka (from the host) | `localhost:9094` |
@@ -70,12 +72,69 @@ duplicates, late events and invalid messages:
 PRODUCER_SOURCE=sample docker compose up -d producer
 ```
 
+Sample data goes into the same topic as live data, so use it on a fresh stack
+(`make reset`), not mixed with a live run.
+
+### Stream processing
+
+The Spark job reads the trades topic, validates and deduplicates trades and
+computes 1-minute and 5-minute OHLCV bars. Invalid records go to the
+dead-letter topic.
+
+```bash
+make logs s=spark      # progress of every micro-batch as JSON
+```
+
+### Storage
+
+| Output | Where | Written by |
+|---|---|---|
+| Raw trades (Parquet, zstd) | `s3a://crypto-lake/raw/trades/trade_date=…/trade_hour=…/symbol=…/` | file sink, every 5 minutes |
+| 1m / 5m OHLCV bars | PostgreSQL `ohlcv_metrics` | `foreachBatch` UPSERT, every 10 seconds |
+
+```bash
+make lake-ls          # Parquet files and sizes in MinIO
+make lake-stats       # read the lake back: rows, files, duplicates, trade-id gaps
+make verify-binance   # compare closed windows in Postgres with Binance klines
+```
+
+`make verify-binance` relies on Binance building its klines from the same
+trade stream: a window the pipeline saw completely must match exactly. A
+window that overlaps a producer start or a WebSocket reconnect reports
+`incomplete`, because Binance does not replay missed trades.
+
+### Dashboard
+
+Grafana at http://localhost:3001 (credentials from `.env`), dashboard
+**Crypto Pipeline / Crypto Streaming Pipeline**, provisioned from
+`grafana/dashboards/crypto-pipeline.json`. Filters: symbol, window size
+(1m/5m) and streaming query.
+
+| Panel | Source |
+|---|---|
+| Candlesticks + volume, latest bar, quote volume | `ohlcv_metrics` |
+| Data freshness per symbol | `now() - max(last_trade_time)` |
+| Query status (UP / STALE), restarts, Kafka lag | `streaming_query_metrics`, one row per micro-batch, written by the query listener |
+| Newest trade -> Postgres latency, replayed batches | `sink_commit_metrics`, written in the same transaction as the bars |
+| Throughput, rows per batch, batch duration, watermark delay, late rows, DLQ count, state size | `streaming_query_metrics` |
+
+Each panel's description (the (i) icon) says what its number does and does
+not measure. In short: the latency and Kafka lag panels do not show an
+outage, because nothing is written while Spark is down and the first batch
+after a restart reads the whole backlog at once; data freshness and the query
+status table do.
+
+```bash
+make check-dashboard   # run every panel query through Grafana's API; fails on errors or empty panels
+```
+
 ### Tests
 
 Tests run in a Python 3.11 container, so the host Python version does not matter.
 
 ```bash
 make test-unit          # no running stack needed
+make test-spark         # Spark transformations and streaming semantics
 make test-integration   # needs `make up`
 make lint
 ```

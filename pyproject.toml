@@ -16,4 +16,5 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "N", "SIM", "PL"]
-ignore = ["PLR0913", "PLR2004"]
+# N812: `from pyspark.sql import functions as F` is the PySpark convention.
+ignore = ["PLR0913", "PLR2004", "N812"]

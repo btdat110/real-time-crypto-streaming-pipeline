@@ -1,0 +1,14 @@
+# Extra jars added to PySpark's own jars/ directory at image build time.
+# Format: <sha256>  <path under https://repo1.maven.org/maven2/>
+# The SHA-256 values were computed from files whose SHA-1 matched Maven Central's.
+#
+# Kafka source/sink for Spark 3.5.9 (Scala 2.12) and its runtime dependencies.
+fed393dcc3ef70611fe3d4f35ae78a8ea7c55301fd4cdd66c5dc97fcfaa5a00f  org/apache/spark/spark-sql-kafka-0-10_2.12/3.5.9/spark-sql-kafka-0-10_2.12-3.5.9.jar
+e82612e6070438c5ea48b08c74f367a6d214a390bdf6dcf3ff316dca592ddda5  org/apache/spark/spark-token-provider-kafka-0-10_2.12/3.5.9/spark-token-provider-kafka-0-10_2.12-3.5.9.jar
+9d0a9058c8ede79db6e54ae378ed16fe8d1bead2894635a4aa6aa0b7981668c6  org/apache/kafka/kafka-clients/3.4.1/kafka-clients-3.4.1.jar
+ea0505ee7515e58b1ac0e686e4d1a5d9f7d808e251a61bc371aa0595b9963f83  org/apache/commons/commons-pool2/2.11.1/commons-pool2-2.11.1.jar
+# S3A filesystem for MinIO. hadoop-aws must match the Hadoop version bundled
+# with Spark 3.5 (3.3.4), and the SDK bundle must be the one hadoop-aws 3.3.4
+# was built against (1.12.262).
+53f9ae03c681a30a50aa17524bd9790ab596b28481858e54efd989a826ed3a4a  org/apache/hadoop/hadoop-aws/3.3.4/hadoop-aws-3.3.4.jar
+873fe7cf495126619997bec21c44de5d992544aea7e632fdc77adb1a0915bae5  com/amazonaws/aws-java-sdk-bundle/1.12.262/aws-java-sdk-bundle-1.12.262.jar

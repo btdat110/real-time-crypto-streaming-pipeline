@@ -1,6 +1,8 @@
 """Round trip through the real Kafka broker of the Compose stack.
 
 Run with `make test-integration`; the test container joins the Compose network.
+The test creates its own temporary topics: writing test data into the real
+trades topic would feed fake trades into the running Spark job and its outputs.
 """
 
 import json
@@ -9,8 +11,8 @@ import time
 import uuid
 
 import pytest
-from confluent_kafka import Consumer, TopicPartition
-from confluent_kafka.admin import AdminClient
+from confluent_kafka import Consumer, KafkaError, KafkaException, TopicPartition
+from confluent_kafka.admin import AdminClient, NewTopic
 
 from producer.config import load_settings
 from producer.kafka_producer import TradeProducer
@@ -20,8 +22,7 @@ from producer.sample_generator import SampleTradeGenerator
 pytestmark = pytest.mark.integration
 
 BOOTSTRAP = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "localhost:9094")
-TOPIC = os.environ.get("KAFKA_TRADES_TOPIC", "crypto.trades.raw")
-DLQ = os.environ.get("KAFKA_DLQ_TOPIC", "crypto.trades.dlq")
+PARTITIONS = int(os.environ.get("KAFKA_TRADES_PARTITIONS", "6"))
 
 
 def java_murmur2_partition(key: bytes, partitions: int) -> int:
@@ -84,18 +85,55 @@ def read_from(topic: str, start: dict[int, int], expected: int) -> list:
     return messages
 
 
-@pytest.fixture(scope="module")
-def topic_partitions() -> int:
+def wait_until_readable(names: list[str], timeout_s: float = 30) -> None:
+    """Block until offsets of every partition can be read.
+
+    create_topics returns once the controller accepted the topics, and metadata
+    may already name a leader, but the broker can still answer
+    NOT_LEADER_FOR_PARTITION for a short while until it has applied the change.
+    Reading the offsets is the check that actually matters to the test.
+    """
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            for name in names:
+                end_offsets(name)
+            return
+        except KafkaException as exc:
+            if not exc.args[0].retriable() and exc.args[0].code() != KafkaError.NOT_LEADER_FOR_PARTITION:
+                raise
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"Topics {names} not readable after {timeout_s}s") from exc
+            time.sleep(0.2)
+
+
+@pytest.fixture
+def topics():
+    """Temporary trades and DLQ topics, deleted after the test."""
     admin = AdminClient({"bootstrap.servers": BOOTSTRAP})
-    metadata = admin.list_topics(TOPIC, timeout=10)
-    return len(metadata.topics[TOPIC].partitions)
-
-
-def test_sample_events_round_trip_with_symbol_keys(topic_partitions):
-    settings = load_settings(
-        {"KAFKA_BOOTSTRAP_SERVERS": BOOTSTRAP, "KAFKA_TRADES_TOPIC": TOPIC, "KAFKA_DLQ_TOPIC": DLQ}
+    suffix = uuid.uuid4().hex[:8]
+    trades, dlq = f"it.trades.{suffix}", f"it.dlq.{suffix}"
+    futures = admin.create_topics(
+        [NewTopic(trades, num_partitions=PARTITIONS), NewTopic(dlq, num_partitions=1)]
     )
-    trades_start, dlq_start = end_offsets(TOPIC), end_offsets(DLQ)
+    for future in futures.values():
+        future.result(timeout=30)
+    wait_until_readable([trades, dlq])
+    yield trades, dlq
+    for future in admin.delete_topics([trades, dlq]).values():
+        future.result(timeout=30)
+
+
+def test_sample_events_round_trip_with_symbol_keys(topics):
+    trades_topic, dlq_topic = topics
+    settings = load_settings(
+        {
+            "KAFKA_BOOTSTRAP_SERVERS": BOOTSTRAP,
+            "KAFKA_TRADES_TOPIC": trades_topic,
+            "KAFKA_DLQ_TOPIC": dlq_topic,
+        }
+    )
+    trades_start, dlq_start = end_offsets(trades_topic), end_offsets(dlq_topic)
     pipeline = Pipeline(settings, TradeProducer(settings))
     generator = SampleTradeGenerator(
         settings.symbols, seed=7, start_time_ms=1_765_000_000_000, events_per_second=100, invalid_rate=0.05
@@ -108,8 +146,8 @@ def test_sample_events_round_trip_with_symbol_keys(topic_partitions):
     assert stats.failed == 0
     assert stats.delivered == stats.sent + stats.dead_lettered
 
-    trades = read_from(TOPIC, trades_start, stats.sent)
-    dead = read_from(DLQ, dlq_start, stats.dead_lettered)
+    trades = read_from(trades_topic, trades_start, stats.sent)
+    dead = read_from(dlq_topic, dlq_start, stats.dead_lettered)
 
     assert len(trades) == stats.sent
     assert len(dead) == stats.dead_lettered > 0
@@ -117,6 +155,6 @@ def test_sample_events_round_trip_with_symbol_keys(topic_partitions):
         payload = json.loads(message.value())
         assert message.key().decode() == payload["symbol"]
         # Same partition the Java client (and so Spark) would pick for this key.
-        assert message.partition() == java_murmur2_partition(message.key(), topic_partitions)
+        assert message.partition() == java_murmur2_partition(message.key(), PARTITIONS)
     for message in dead:
         assert "raw_payload" in json.loads(message.value())

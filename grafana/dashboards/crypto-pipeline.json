@@ -1,0 +1,1144 @@
+{
+  "uid": "crypto-pipeline",
+  "title": "Crypto Streaming Pipeline",
+  "description": "Binance trades -> Kafka -> Spark Structured Streaming -> PostgreSQL. Market data and pipeline health.",
+  "tags": [
+    "crypto",
+    "spark",
+    "kafka",
+    "streaming"
+  ],
+  "timezone": "utc",
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "10s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "5s",
+      "10s",
+      "30s",
+      "1m",
+      "5m"
+    ]
+  },
+  "schemaVersion": 41,
+  "version": 1,
+  "templating": {
+    "list": [
+      {
+        "name": "symbol",
+        "label": "Symbol",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "crypto-postgres"
+        },
+        "query": "SELECT DISTINCT symbol FROM ohlcv_metrics ORDER BY 1",
+        "definition": "SELECT DISTINCT symbol FROM ohlcv_metrics ORDER BY 1",
+        "refresh": 1,
+        "multi": false,
+        "includeAll": false,
+        "sort": 1
+      },
+      {
+        "name": "window_size",
+        "label": "Window",
+        "type": "custom",
+        "query": "1m,5m",
+        "current": {
+          "text": "1m",
+          "value": "1m"
+        },
+        "options": [
+          {
+            "text": "1m",
+            "value": "1m",
+            "selected": true
+          },
+          {
+            "text": "5m",
+            "value": "5m",
+            "selected": false
+          }
+        ],
+        "multi": false,
+        "includeAll": false
+      },
+      {
+        "name": "query",
+        "label": "Streaming query",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "crypto-postgres"
+        },
+        "query": "SELECT DISTINCT query_name FROM streaming_query_metrics ORDER BY 1",
+        "definition": "SELECT DISTINCT query_name FROM streaming_query_metrics ORDER BY 1",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "sort": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Market: $symbol, $window_size bars",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "candlestick",
+      "title": "Price and volume ($symbol, $window_size)",
+      "description": "OHLC from the deterministic first/last trade of each window (ordered by trade time, then trade id). The newest bar is still open and changes until the watermark closes it.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "crypto-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 16,
+        "h": 11
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "crypto-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT window_start AS time,\n       open_price AS open, high_price AS high, low_price AS low, close_price AS close,\n       volume\nFROM ohlcv_metrics\nWHERE symbol = '$symbol' AND window_size = '$window_size' AND $__timeFilter(window_start)\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "prefix:$",
+          "decimals": 2
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "volume"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "mode": "candles+volume",
+        "candleStyle": "candles",
+        "colorStrategy": "open-close",
+        "colors": {
+          "up": "green",
+          "down": "red"
+        },
+        "includeAllFields": false,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Latest $window_size bar ($symbol)",
+      "description": "The most recent window, which may still be open. VWAP = quote volume / base volume, computed with exact decimals.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "crypto-postgres"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 1,
+        "w": 8,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "crypto-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT close_price AS \"Close\", vwap AS \"VWAP\", trade_count AS \"Trades\",\n       quote_volume AS \"Quote volume\"\nFROM ohlcv_metrics\nWHERE symbol = '$symbol' AND window_size = '$window_size'\nORDER BY window_start DESC\nLIMIT 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 2,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Trades"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Quote volume"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Close"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "prefix:$"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "VWAP"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "prefix:$"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Data freshness (age of newest trade in Postgres)",
+      "description": "now() minus the newest trade time in ohlcv_metrics, per symbol. With a 10 s trigger, values up to ~15 s are normal. A growing value means the producer, Kafka or Spark has stopped. A quiet market also raises it for a low-volume symbol.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "crypto-postgres"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 6,
+        "w": 8,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "crypto-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT now() AS time, symbol AS metric,\n       EXTRACT(EPOCH FROM now() - max(last_trade_time)) AS value\nFROM ohlcv_metrics\nWHERE window_size = '1m'\nGROUP BY symbol\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 30
+              },
+              {
+                "color": "red",
+                "value": 120
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "orientation": "horizontal"
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Quote volume per $window_size window (all symbols, USDT)",
+      "description": "",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "crypto-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 24,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "crypto-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT window_start AS time, symbol AS metric, quote_volume AS value\nFROM ohlcv_metrics\nWHERE window_size = '$window_size' AND $__timeFilter(window_start)\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "row",
+      "title": "Pipeline health",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Streaming queries",
+      "description": "STALE when the last batch is older than 3x the query's median trigger interval over the last hour, plus 30 s (so the 5-minute lake query is not flagged between triggers). NO BASELINE: fewer than two batches in the last hour, so there is no interval to compare with yet. Restarts = new run ids in the last hour: every restart from the checkpoint gets a new run id. Kafka lag: see the lag panel for what it does and does not show.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "crypto-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 14,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "crypto-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH latest AS (\n    SELECT DISTINCT ON (query_name) query_name, batch_timestamp AS last_batch, kafka_lag_messages\n    FROM streaming_query_metrics\n    WHERE query_name IN ($query)\n    ORDER BY query_name, batch_timestamp DESC\n), recent AS (\n    SELECT query_name, run_id,\n           batch_timestamp - lag(batch_timestamp) OVER (PARTITION BY query_name ORDER BY batch_timestamp) AS gap\n    FROM streaming_query_metrics\n    WHERE batch_timestamp > now() - interval '1 hour' AND query_name IN ($query)\n), per_query AS (\n    SELECT query_name,\n           count(DISTINCT run_id) AS runs,\n           percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM gap)) AS typical_gap_s\n    FROM recent\n    GROUP BY query_name\n)\nSELECT l.query_name AS \"Query\",\n       CASE WHEN p.typical_gap_s IS NULL THEN 'NO BASELINE'\n            WHEN now() - l.last_batch <= make_interval(secs => 3 * p.typical_gap_s + 30) THEN 'UP'\n            ELSE 'STALE' END AS \"Status\",\n       round(EXTRACT(EPOCH FROM now() - l.last_batch)::numeric, 1) AS \"Since last batch (s)\",\n       round(p.typical_gap_s::numeric, 1) AS \"Typical interval (s)\",\n       l.kafka_lag_messages AS \"Kafka lag (msgs)\",\n       coalesce(p.runs, 1) - 1 AS \"Restarts (1h)\"\nFROM latest l\nLEFT JOIN per_query p USING (query_name)\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Status"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "UP": {
+                        "color": "green",
+                        "index": 0
+                      },
+                      "STALE": {
+                        "color": "red",
+                        "index": 1
+                      },
+                      "NO BASELINE": {
+                        "color": "blue",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Restarts (1h)"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "Newest trade -> Postgres latency (selected range)",
+      "description": "Per committed micro-batch: commit time in Postgres minus the exchange time of the newest trade in that batch. A lower bound: older trades in the same batch waited up to one trigger interval (10 s) longer. It does not show outages: while Spark is down nothing is committed, and the first batch after a restart again ends with a fresh trade. Use Data freshness and the query table for outages. Includes exchange/host clock skew.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "crypto-postgres"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 20,
+        "w": 10,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "crypto-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_s) AS \"p50\",\n       percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_s) AS \"p95\",\n       max(latency_s) AS \"max\"\nFROM (\n    SELECT EXTRACT(EPOCH FROM committed_at - newest_trade_time) AS latency_s\n    FROM sink_commit_metrics\n    WHERE $__timeFilter(committed_at) AND query_name IN ($query)\n) t"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 15
+              },
+              {
+                "color": "red",
+                "value": 60
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 9,
+      "type": "stat",
+      "title": "Replayed batches (selected range)",
+      "description": "A batch committed more than once is at-least-once delivery at work: the job failed after the commit and replayed the batch from its checkpoint. The idempotent UPSERT makes the replay harmless.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "crypto-postgres"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 24,
+        "w": 10,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "crypto-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) FILTER (WHERE attempts > 1) AS \"Postgres batches committed more than once\",\n       count(*) AS \"Batches committed\"\nFROM sink_commit_metrics\nWHERE $__timeFilter(committed_at) AND query_name IN ($query)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Newest trade -> Postgres latency per batch",
+      "description": "Commit time minus the newest trade of the batch. See the latency stat panel for what this does and does not measure.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "crypto-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "crypto-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT committed_at AS time, query_name AS metric,\n       EXTRACT(EPOCH FROM committed_at - newest_trade_time) AS value\nFROM sink_commit_metrics\nWHERE $__timeFilter(committed_at) AND query_name IN ($query)\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": 60000,
+            "insertNulls": 60000
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Kafka consumer lag (messages behind latest)",
+      "description": "maxOffsetsBehindLatest from Spark's query progress: messages in Kafka beyond the end offset of the batch Spark just planned. It rises only when maxOffsetsPerTrigger caps batches, i.e. Spark cannot keep up. It stays 0 while Spark is down (no batches) and for the catch-up batch after a restart, which reads the whole backlog at once: that shows up as a spike in rows per batch instead. Spark keeps offsets in its checkpoint, not in a consumer group, so Kafka's own tools cannot show this either.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "crypto-postgres"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 27,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "crypto-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT batch_timestamp AS time, query_name AS metric, kafka_lag_messages AS value\nFROM streaming_query_metrics\nWHERE $__timeFilter(batch_timestamp) AND query_name IN ($query) AND kafka_lag_messages IS NOT NULL\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": 60000,
+            "insertNulls": 60000
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Throughput (input rows per second)",
+      "description": "Rows read from Kafka per second, averaged over the trigger interval. All queries read the same topic, so they should agree.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "crypto-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 35,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "crypto-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT batch_timestamp AS time, query_name AS metric, input_rows_per_second AS value\nFROM streaming_query_metrics\nWHERE $__timeFilter(batch_timestamp) AND query_name IN ($query)\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": 60000,
+            "insertNulls": 60000
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Rows per batch",
+      "description": "Rows read from Kafka by each batch. A spike after a gap is a query catching up on its backlog after a restart.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "crypto-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 59,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "crypto-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT batch_timestamp AS time, query_name AS metric, num_input_rows AS value\nFROM streaming_query_metrics\nWHERE $__timeFilter(batch_timestamp) AND query_name IN ($query)\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Micro-batch duration",
+      "description": "triggerExecution time. A batch that takes longer than its trigger interval means Spark is falling behind.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "crypto-postgres"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 35,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "crypto-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT batch_timestamp AS time, query_name AS metric, batch_duration_ms AS value\nFROM streaming_query_metrics\nWHERE $__timeFilter(batch_timestamp) AND query_name IN ($query)\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": 60000,
+            "insertNulls": 60000
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Watermark delay (batch time - watermark)",
+      "description": "How far event time trails processing time. Roughly the configured watermark delay (1 minute) plus the trigger interval.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "crypto-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 43,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "crypto-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT batch_timestamp AS time, query_name AS metric,\n       EXTRACT(EPOCH FROM batch_timestamp - watermark) AS value\nFROM streaming_query_metrics\nWHERE $__timeFilter(batch_timestamp) AND query_name IN ($query) AND watermark IS NOT NULL\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": 60000,
+            "insertNulls": 60000
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Late rows dropped by the watermark",
+      "description": "Rows that arrived after the watermark had passed their window, per batch. They are in the raw lake but not in the bars.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "crypto-postgres"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 43,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "crypto-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT batch_timestamp AS time, query_name AS metric, rows_dropped_by_watermark AS value\nFROM streaming_query_metrics\nWHERE $__timeFilter(batch_timestamp) AND query_name IN ($query) AND watermark IS NOT NULL\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "Invalid records sent to the DLQ",
+      "description": "Rows written by sinks that report an output count. Only the Kafka DLQ sink does here: these are records that failed parsing or validation in Spark. The file sink and foreachBatch report no count.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "crypto-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 51,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "crypto-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT batch_timestamp AS time, query_name AS metric, num_output_rows AS value\nFROM streaming_query_metrics\nWHERE $__timeFilter(batch_timestamp) AND query_name IN ($query) AND num_output_rows IS NOT NULL\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "lineWidth": 1,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "State store rows (dedup keys + open windows)",
+      "description": "Keys held in state. It should stay flat: the watermark lets Spark drop dedup keys and closed windows. Steady growth would mean state is not being cleaned up.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "crypto-postgres"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 51,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "crypto-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT batch_timestamp AS time, query_name AS metric, state_rows AS value\nFROM streaming_query_metrics\nWHERE $__timeFilter(batch_timestamp) AND query_name IN ($query) AND state_rows > 0\nORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "spanNulls": 60000,
+            "insertNulls": 60000
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    }
+  ]
+}
