@@ -1,0 +1,26 @@
+# Secrets
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Spark local runs
+spark-warehouse/
+metastore_db/
+derby.log
+checkpoints/
+
+# Benchmark outputs (commit curated results into docs/ instead)
+benchmarks/results/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store

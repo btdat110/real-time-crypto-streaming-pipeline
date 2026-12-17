@@ -1,0 +1,19 @@
+apiVersion: 1
+
+datasources:
+  - name: CryptoPostgres
+    uid: crypto-postgres
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: postgres:5432
+    user: ${GRAFANA_DB_USER}
+    isDefault: true
+    editable: false
+    jsonData:
+      database: ${POSTGRES_DB}
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false
+      maxOpenConns: 10
+    secureJsonData:
+      password: ${GRAFANA_DB_PASSWORD}
