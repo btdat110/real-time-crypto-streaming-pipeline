@@ -3,7 +3,7 @@ import json
 import pytest
 
 from producer.schemas import (
-    MAX_FUTURE_SKEW_MS,
+    MAX_TRADE_AFTER_EVENT_MS,
     InvalidEventError,
     dead_letter,
     parse_trade,
@@ -98,7 +98,7 @@ def test_ignores_subscription_acknowledgement():
         (binance_message(t=-1), ">= 0"),
         (binance_message(m="true"), "boolean"),
         (binance_message(T=(NOW_MS - 6) // 1000), "in seconds"),
-        (binance_message(E=NOW_MS + MAX_FUTURE_SKEW_MS + 1), "future"),
+        (binance_message(E=NOW_MS, T=NOW_MS + MAX_TRADE_AFTER_EVENT_MS + 1), "after event_time"),
     ],
 )
 def test_rejects_invalid_messages(raw, error):
@@ -115,10 +115,14 @@ def test_rejects_missing_fields():
         parse_trade(json.dumps(message), SYMBOLS, NOW_MS)
 
 
-def test_accepts_small_clock_skew_into_the_future():
-    event = parse_trade(binance_message(E=NOW_MS + 1000, T=NOW_MS + 999), SYMBOLS, NOW_MS)
+def test_accepts_trades_ahead_of_a_local_clock_that_is_behind():
+    # Docker Desktop's clock fell ~20 minutes behind after the host slept;
+    # real trades must still be accepted with the exchange's timestamps.
+    ahead = NOW_MS + 20 * 60 * 1000
+    event = parse_trade(binance_message(E=ahead, T=ahead - 3), SYMBOLS, NOW_MS)
 
-    assert event.trade_time_ms == NOW_MS + 999
+    assert event.trade_time_ms == ahead - 3
+    assert event.ingestion_time_ms == NOW_MS
 
 
 def test_dead_letter_keeps_original_payload():

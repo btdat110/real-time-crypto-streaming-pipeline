@@ -21,6 +21,11 @@ from producer.websocket_client import BinanceTradeStream
 logger = logging.getLogger("producer")
 
 FLUSH_TIMEOUT_S = 30.0
+# Binance stamps a trade before we receive it, so a trade more than this far
+# ahead of our clock means our clock is behind. Such trades are still sent:
+# the exchange's timestamp is the event time, the local clock only affects
+# ingestion_time. The count is reported so the skew is visible.
+CLOCK_BEHIND_WARNING_MS = 60 * 1000
 
 
 def now_ms() -> int:
@@ -46,6 +51,14 @@ class Pipeline:
         if event is None:
             self.producer.stats.skipped += 1
             return
+        if event.event_time_ms - received_ms > CLOCK_BEHIND_WARNING_MS:
+            stats = self.producer.stats
+            if stats.clock_behind == 0:
+                logger.warning(
+                    "Local clock is behind the exchange; check the host or Docker VM clock",
+                    extra={"behind_ms": event.event_time_ms - received_ms},
+                )
+            stats.clock_behind += 1
         self.producer.send_trade(event)
 
     async def poll_loop(self) -> None:
@@ -75,6 +88,7 @@ class Pipeline:
                     "failed": stats.failed,
                     "dead_lettered": stats.dead_lettered,
                     "skipped": stats.skipped,
+                    "clock_behind": stats.clock_behind,
                     "messages_per_second": round((stats.sent - previous_sent) / elapsed, 2),
                 },
             )

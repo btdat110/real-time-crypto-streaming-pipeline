@@ -135,3 +135,29 @@ def test_pipeline_routes_valid_invalid_and_control_messages():
     assert fake.messages[1][1] is None
     stats = pipeline.producer.stats
     assert (stats.sent, stats.dead_lettered, stats.skipped) == (1, 1, 1)
+
+
+def test_pipeline_sends_trades_ahead_of_its_clock_and_counts_them(monkeypatch):
+    # The local clock is 20 minutes behind the exchange (Docker VM after sleep).
+    exchange_ms = 1_765_000_000_000
+    monkeypatch.setattr("producer.main.now_ms", lambda: exchange_ms - 20 * 60 * 1000)
+    fake = FakeProducer()
+    producer = TradeProducer(SETTINGS, fake)
+    pipeline = Pipeline(SETTINGS, producer)
+    message = {
+        "e": "trade",
+        "E": exchange_ms,
+        "s": "BTCUSDT",
+        "t": 5,
+        "p": "1.0",
+        "q": "2.0",
+        "T": exchange_ms - 1,
+        "m": False,
+    }
+
+    pipeline.handle(json.dumps({"stream": "btcusdt@trade", "data": message}))
+    pipeline.handle(json.dumps({"stream": "btcusdt@trade", "data": {**message, "t": 6}}))
+
+    assert [topic for topic, _, _ in fake.messages] == ["trades", "trades"]
+    assert producer.stats.clock_behind == 2
+    assert producer.stats.dead_lettered == 0

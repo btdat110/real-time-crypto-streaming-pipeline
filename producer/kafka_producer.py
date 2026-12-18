@@ -62,6 +62,8 @@ class ProducerStats:
     failed: int = 0
     dead_lettered: int = 0
     skipped: int = 0
+    # Trades stamped by Binance well after the local clock: the local clock is behind.
+    clock_behind: int = 0
 
 
 class TradeProducer:

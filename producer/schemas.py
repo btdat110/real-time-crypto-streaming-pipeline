@@ -15,9 +15,12 @@ SCHEMA_VERSION = 1
 
 # Binance launched in July 2017; anything earlier is a corrupt timestamp.
 MIN_VALID_TIME_MS = 1_498_867_200_000  # 2017-07-01T00:00:00Z
-# Exchange and producer clocks are not perfectly in sync, so allow a little
-# drift into the future before calling a timestamp invalid.
-MAX_FUTURE_SKEW_MS = 5 * 60 * 1000
+# A trade happens before Binance reports it, so trade_time (T) is never after
+# event_time (E). The margin is generous; it only catches corrupt values.
+# Timestamps are deliberately not compared with the local clock: inside Docker
+# Desktop that clock can fall minutes behind after the laptop sleeps, and a
+# "future" check then rejects every real trade (seen in a live run).
+MAX_TRADE_AFTER_EVENT_MS = 60 * 1000
 
 
 class InvalidEventError(ValueError):
@@ -70,12 +73,10 @@ def _int_field(value: Any, field: str) -> int:
     return value
 
 
-def _timestamp_ms(value: Any, field: str, now_ms: int) -> int:
+def _timestamp_ms(value: Any, field: str) -> int:
     ts = _int_field(value, field)
     if ts < MIN_VALID_TIME_MS:
         raise InvalidEventError(f"{field} is before 2017-07-01 ({ts}); is it in seconds?")
-    if ts > now_ms + MAX_FUTURE_SKEW_MS:
-        raise InvalidEventError(f"{field} is more than 5 minutes in the future ({ts})")
     return ts
 
 
@@ -116,13 +117,18 @@ def parse_trade(raw: str | bytes, allowed_symbols: tuple[str, ...], now_ms: int)
     if not isinstance(data["m"], bool):
         raise InvalidEventError("is_buyer_maker must be a boolean")
 
+    event_time_ms = _timestamp_ms(data["E"], "event_time")
+    trade_time_ms = _timestamp_ms(data["T"], "trade_time")
+    if trade_time_ms > event_time_ms + MAX_TRADE_AFTER_EVENT_MS:
+        raise InvalidEventError(f"trade_time {trade_time_ms} is after event_time {event_time_ms}")
+
     return TradeEvent(
         symbol=symbol.upper(),
         trade_id=trade_id,
         price=_positive_decimal(data["p"], "price"),
         quantity=_positive_decimal(data["q"], "quantity"),
-        event_time_ms=_timestamp_ms(data["E"], "event_time", now_ms),
-        trade_time_ms=_timestamp_ms(data["T"], "trade_time", now_ms),
+        event_time_ms=event_time_ms,
+        trade_time_ms=trade_time_ms,
         is_buyer_maker=data["m"],
         ingestion_time_ms=now_ms,
     )
