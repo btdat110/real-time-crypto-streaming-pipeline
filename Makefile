@@ -3,7 +3,7 @@ COMPOSE := docker compose
 
 .DEFAULT_GOAL := help
 
-.PHONY: help env up down ps logs check reset reset-db test test-unit test-integration test-spark lint consume dlq spark-image verify-binance lake-ls lake-stats check-dashboard reconcile failure-test bench
+.PHONY: help env up down ps logs check reset reset-db test test-unit test-integration test-spark lint consume dlq spark-jars spark-image verify-binance lake-ls lake-stats check-dashboard reconcile failure-test bench
 
 help: ## List available commands
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -14,7 +14,7 @@ env: ## Create .env from .env.example (does not overwrite)
 LONG_RUNNING := kafka minio postgres grafana producer spark
 INIT_JOBS := kafka-init minio-init
 
-up: ## Build images and start the stack
+up: spark-jars ## Build images and start the stack
 	$(COMPOSE) up -d --build
 # `up --wait` reports a one-shot job that exited (even with code 0) as a
 # failure, so check the jobs' exit codes and the services' health separately.
@@ -63,7 +63,10 @@ test-integration: ## Run integration tests against the running stack
 
 SPARK_IMAGE := crypto-pipeline/spark:0.1.0
 
-spark-image: ## Build the Spark image
+spark-jars: ## Download the Spark jars into spark/jar-cache (skips cached ones)
+	@bash scripts/fetch_spark_jars.sh
+
+spark-image: spark-jars ## Build the Spark image
 	$(COMPOSE) build spark
 
 # Spark tests need Java and PySpark, so they run in the Spark image itself.

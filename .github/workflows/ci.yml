@@ -51,6 +51,14 @@ jobs:
       - uses: actions/checkout@v4
       # Compose refuses to start without the variables .env provides.
       - run: cp .env.example .env
+      # Spark jars come from the Actions cache, not Maven Central, which
+      # answers shared runner IPs with HTTP 429. Jars are the same on every
+      # architecture, so all jobs share one cache entry.
+      - uses: actions/cache@v4
+        with:
+          path: spark/jar-cache/*.jar
+          key: spark-jars-${{ hashFiles('spark/jars.sha256') }}
+      - run: bash scripts/fetch_spark_jars.sh
       - run: make spark-image
       - run: make test-spark
 
@@ -70,6 +78,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cp .env.example .env
+      # Spark jars come from the Actions cache, not Maven Central, which
+      # answers shared runner IPs with HTTP 429. Jars are the same on every
+      # architecture, so all jobs share one cache entry.
+      - uses: actions/cache@v4
+        with:
+          path: spark/jar-cache/*.jar
+          key: spark-jars-${{ hashFiles('spark/jars.sha256') }}
+      - run: bash scripts/fetch_spark_jars.sh
       - name: Start the stack
         run: make up
       - name: Infrastructure checks
@@ -110,7 +126,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
+      # Spark jars come from the Actions cache, not Maven Central, which
+      # answers shared runner IPs with HTTP 429. Jars are the same on every
+      # architecture, so all jobs share one cache entry.
+      - uses: actions/cache@v4
+        with:
+          path: spark/jar-cache/*.jar
+          key: spark-jars-${{ hashFiles('spark/jars.sha256') }}
+      - run: bash scripts/fetch_spark_jars.sh
       - name: Producer image
         run: docker buildx build --platform linux/arm64 ./producer
       - name: Spark image
-        run: docker buildx build --platform linux/arm64 ./spark
+        run: docker buildx build --platform linux/arm64 --build-context jars=./spark/jar-cache ./spark

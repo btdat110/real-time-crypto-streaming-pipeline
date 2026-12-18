@@ -24,3 +24,7 @@ benchmarks/results/
 .idea/
 .vscode/
 .DS_Store
+
+# Spark jars downloaded by scripts/fetch_spark_jars.sh
+spark/jar-cache/*.jar
+spark/jar-cache/*.part

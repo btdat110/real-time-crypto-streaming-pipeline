@@ -94,6 +94,10 @@ services:
   spark:
     build:
       context: ./spark
+      # Jars from scripts/fetch_spark_jars.sh (make spark-jars); jars missing
+      # from it are downloaded during the build.
+      additional_contexts:
+        jars: ./spark/jar-cache
     image: crypto-pipeline/spark:0.1.0
     container_name: spark
     depends_on:

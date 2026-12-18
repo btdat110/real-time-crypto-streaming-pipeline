@@ -1,12 +1,21 @@
 # Spark runs in local mode inside this one container: a single JVM with one
 # task slot per core. Three trading pairs do not need a cluster, and local mode
 # uses the same Structured Streaming engine, checkpoints and state stores.
+
+# Jars already downloaded by scripts/fetch_spark_jars.sh. Empty by default, so
+# a plain `docker build ./spark` downloads everything; Compose and CI replace
+# this stage with spark/jar-cache through a named build context.
+FROM scratch AS jars
+
 FROM python:3.11.18-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    # PySpark is a 318 MB download; the 15 s default read timeout is too
+    # short on a slow connection.
+    PIP_DEFAULT_TIMEOUT=120
 
 # procps: Spark's launcher scripts call `ps`.
 RUN apt-get update \
@@ -17,15 +26,25 @@ RUN apt-get update \
     && ln -s "$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")" /opt/java
 ENV JAVA_HOME=/opt/java
 
-COPY requirements.txt jars.sha256 /tmp/
-RUN pip install -r /tmp/requirements.txt \
-    && JARS_DIR="$(python -c 'import os, pyspark; print(os.path.join(os.path.dirname(pyspark.__file__), "jars"))')" \
+# Separate layers: changing the jar list does not re-download PySpark.
+COPY requirements.txt /tmp/
+RUN pip install -r /tmp/requirements.txt
+
+COPY jars.sha256 /tmp/
+RUN --mount=type=bind,from=jars,target=/tmp/jar-cache \
+    JARS_DIR="$(python -c 'import os, pyspark; print(os.path.join(os.path.dirname(pyspark.__file__), "jars"))')" \
     && grep -v '^#' /tmp/jars.sha256 | grep . | while read -r sha path; do \
-         file="$JARS_DIR/$(basename "$path")"; \
-         # Maven Central rate-limits shared CI runner IPs (HTTP 429); --retry
-         # retries 429 and 5xx, honouring Retry-After.
-         curl -fsSL --retry 6 --retry-delay 10 --retry-connrefused \
-           "https://repo1.maven.org/maven2/$path" -o "$file"; \
+         name="$(basename "$path")"; \
+         file="$JARS_DIR/$name"; \
+         if [ -f "/tmp/jar-cache/$name" ] \
+            && echo "$sha  /tmp/jar-cache/$name" | sha256sum -c --status -; then \
+           cp "/tmp/jar-cache/$name" "$file"; \
+         else \
+           # Maven Central rate-limits shared CI runner IPs (HTTP 429); --retry
+           # retries 429 and 5xx, honouring Retry-After.
+           curl -fsSL --retry 6 --retry-delay 10 --retry-connrefused \
+             "https://repo1.maven.org/maven2/$path" -o "$file"; \
+         fi; \
          echo "$sha  $file" | sha256sum -c - || exit 1; \
        done
 
