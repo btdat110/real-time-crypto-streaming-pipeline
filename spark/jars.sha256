@@ -1,5 +1,5 @@
 # Extra jars added to PySpark's own jars/ directory at image build time.
-# Format: <sha256>  <path under https://repo1.maven.org/maven2/>
+# Format: <sha256>  <path under https://repo1.maven.org/maven2/ (or a mirror)>
 # The SHA-256 values were computed from files whose SHA-1 matched Maven Central's.
 #
 # Kafka source/sink for Spark 3.5.9 (Scala 2.12) and its runtime dependencies.

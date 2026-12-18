@@ -10,7 +10,13 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 CACHE_DIR=spark/jar-cache
-MAVEN=https://repo1.maven.org/maven2
+# Maven Central first, then Google's mirror of it. Maven Central has answered
+# CI runners with 429 and even 404 for files that exist; the SHA-256 check
+# below makes any mirror safe to use.
+MIRRORS=(
+    https://repo1.maven.org/maven2
+    https://maven-central.storage-download.googleapis.com/maven2
+)
 mkdir -p "$CACHE_DIR"
 
 if command -v sha256sum >/dev/null; then
@@ -19,18 +25,21 @@ else
     sha256() { shasum -a 256 "$1" | cut -d' ' -f1; }
 fi
 
-# Retries with exponential backoff (10s, 20s, ... 160s, about 5 minutes in
-# total): a 429 from Maven Central usually clears within a few minutes.
+# Each attempt tries every mirror; between attempts it backs off (10s, 20s,
+# ... 160s, about 5 minutes in total), as rate limits clear within minutes.
 download() {
-    local url="$1" out="$2" delay=10 attempt
+    local path="$1" out="$2" delay=10 attempt mirror
     for attempt in 1 2 3 4 5 6; do
-        if curl -fsSL --retry 2 --retry-connrefused "$url" -o "$out.part"; then
-            mv "$out.part" "$out"
-            return 0
-        fi
+        for mirror in "${MIRRORS[@]}"; do
+            if curl -fsSL --retry 2 --retry-connrefused "$mirror/$path" -o "$out.part"; then
+                mv "$out.part" "$out"
+                return 0
+            fi
+            echo "  $mirror failed" >&2
+        done
         rm -f "$out.part"
         if [ "$attempt" -lt 6 ]; then
-            echo "  download failed (attempt $attempt), retrying in ${delay}s" >&2
+            echo "  all mirrors failed (attempt $attempt), retrying in ${delay}s" >&2
             sleep "$delay"
             delay=$((delay * 2))
         fi
@@ -45,7 +54,7 @@ grep -v '^#' spark/jars.sha256 | grep . | while read -r sha path; do
         continue
     fi
     echo "fetching   $(basename "$path")"
-    download "$MAVEN/$path" "$file"
+    download "$path" "$file"
     actual="$(sha256 "$file")"
     if [ "$actual" != "$sha" ]; then
         echo "checksum mismatch for $file: expected $sha, got $actual" >&2

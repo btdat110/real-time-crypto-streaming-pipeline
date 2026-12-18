@@ -40,10 +40,12 @@ RUN --mount=type=bind,from=jars,target=/tmp/jar-cache \
             && echo "$sha  /tmp/jar-cache/$name" | sha256sum -c --status -; then \
            cp "/tmp/jar-cache/$name" "$file"; \
          else \
-           # Maven Central rate-limits shared CI runner IPs (HTTP 429); --retry
-           # retries 429 and 5xx, honouring Retry-After.
+           # Maven Central rate-limits shared CI runner IPs; fall back to
+           # Google's mirror of it. The checksum below verifies either source.
            curl -fsSL --retry 6 --retry-delay 10 --retry-connrefused \
-             "https://repo1.maven.org/maven2/$path" -o "$file"; \
+             "https://repo1.maven.org/maven2/$path" -o "$file" \
+           || curl -fsSL --retry 6 --retry-delay 10 --retry-connrefused \
+             "https://maven-central.storage-download.googleapis.com/maven2/$path" -o "$file"; \
          fi; \
          echo "$sha  $file" | sha256sum -c - || exit 1; \
        done

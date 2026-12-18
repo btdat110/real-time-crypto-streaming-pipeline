@@ -335,7 +335,7 @@ Postgres gets at-least-once delivery with an idempotent result.
 | librdkafka hashes keys with CRC32, Java with murmur2 | `partitioner=murmur2_random`, checked against a Java murmur2 implementation in an integration test |
 | Two of three symbols on one partition with 3 partitions | 6 partitions, verified placement |
 | No official MinIO images any more | Multi-stage build from the tagged source |
-| Maven Central answered CI runners with HTTP 429, failing the Spark image build | `make spark-jars` downloads the jars once into `spark/jar-cache/` (checksummed, with backoff); CI restores that directory from the Actions cache and the build copies jars from it |
+| Maven Central answered CI runners with HTTP 429, failing the Spark image build | `make spark-jars` downloads the jars once into `spark/jar-cache/` (checksummed, with backoff and a fallback to Google's Maven Central mirror); CI restores that directory from the Actions cache and the build copies jars from it |
 | Kafka lag is not in a consumer group | Read `maxOffsetsBehindLatest` from query progress; document that it stays 0 during outages and use freshness for those |
 | A shared `maxOffsetsPerTrigger` capped the 5-minute lake query at 333 rows/s (found by the benchmark) | Separate `LAKE_MAX_OFFSETS_PER_TRIGGER`; rule: cap > peak rate x trigger interval |
 | A failed query left the job running with exit code 0 | Catch `StreamingQueryException`, exit 1, let Docker restart the job from its checkpoints |
