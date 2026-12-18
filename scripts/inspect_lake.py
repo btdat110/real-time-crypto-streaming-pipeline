@@ -8,28 +8,16 @@ the lake (for example while the producer was reconnecting).
 
 from __future__ import annotations
 
-from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
 
 from spark.config.settings import load_settings
+from spark.jobs.batch_session import build_batch_session
 
 
 def main() -> None:
     settings = load_settings()
-    spark = (
-        SparkSession.builder.master("local[2]")
-        .appName("inspect-lake")
-        .config("spark.sql.session.timeZone", "UTC")
-        .config("spark.ui.enabled", "false")
-        .config("spark.hadoop.fs.s3a.endpoint", settings.s3_endpoint)
-        .config("spark.hadoop.fs.s3a.path.style.access", "true")
-        .config("spark.hadoop.fs.s3a.connection.ssl.enabled", "false")
-        .config("spark.hadoop.fs.s3a.access.key", settings.s3_access_key)
-        .config("spark.hadoop.fs.s3a.secret.key", settings.s3_secret_key)
-        .getOrCreate()
-    )
-    spark.sparkContext.setLogLevel("ERROR")
+    spark = build_batch_session(settings, "inspect-lake")
 
     # Reading the directory written by the streaming file sink goes through its
     # _spark_metadata log, so files of failed batch attempts are ignored.

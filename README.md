@@ -1,6 +1,6 @@
 # Real-time Crypto Streaming Data Pipeline
 
-> **Status: work in progress (Phase 5 of 7: monitoring).** Raw trades land
+> **Status: work in progress (Phase 6 of 7: testing and benchmarks).** Raw trades land
 > in the MinIO data lake, OHLCV bars and pipeline metrics in PostgreSQL, and
 > a provisioned Grafana dashboard shows both. The full README is written in
 > Phase 7.
@@ -138,6 +138,47 @@ make test-spark         # Spark transformations and streaming semantics
 make test-integration   # needs `make up`
 make lint
 ```
+
+### Correctness and failure tests
+
+```bash
+make reconcile      # recompute closed windows from the raw lake, compare with Postgres column by column
+make failure-test   # kill Spark, freeze Postgres, stop Kafka and MinIO in turn, then reconcile
+```
+
+`make reconcile` also checks that no Kafka offset is stored twice in the lake
+(the file sink's exactly-once guarantee). For `make failure-test`, a shorter
+lake trigger keeps the run short:
+
+```bash
+LAKE_TRIGGER_INTERVAL="30 seconds" docker compose up -d spark
+```
+
+### Benchmark
+
+```bash
+PRODUCER_SOURCE=sample make up   # benchmark trades go into the lake and Postgres
+make bench args="--rates 500,2000,5000"
+```
+
+Results are written to `benchmarks/results/` (not committed). Measured
+results, the configuration bug the benchmark found, and the failure-test runs
+are in [docs/benchmarks.md](docs/benchmarks.md).
+
+### CI
+
+`.github/workflows/ci.yml` runs on every push and pull request:
+
+| Job | What it does |
+|---|---|
+| Lint | `ruff check`, `ruff format --check` |
+| Unit tests | `pytest tests/unit` on Python 3.11 |
+| Spark tests | builds the Spark image, runs `tests/spark` inside it |
+| End-to-end | starts the whole stack with the sample source, then `make check`, integration tests, `make reconcile`, `make check-dashboard` and `make failure-test` |
+| arm64 images | builds the producer and Spark images for `linux/arm64` under QEMU |
+
+CI uses the sample source because Binance answers HTTP 451 to US IP
+addresses, where GitHub-hosted runners are.
 
 ## License
 

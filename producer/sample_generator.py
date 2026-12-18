@@ -49,7 +49,12 @@ class SampleTradeGenerator:
         self._late_rate = late_rate
         self._invalid_rate = invalid_rate
         self._prices = {s: _SYMBOL_SPECS.get(s, _DEFAULT_SPEC)[0] for s in symbols}
-        self._next_trade_id = {s: 1_000_000 for s in symbols}
+        # Ids start from the start time, so a restarted generator (a new run
+        # with a later start time) never reuses the ids of an earlier run:
+        # (symbol, trade_id) stays a unique trade key, as it is on Binance.
+        # 1000 ids per millisecond of start time is room for a run of up to
+        # 1 million trades per second per symbol before the next start.
+        self._next_trade_id = {s: start_time_ms * 1000 for s in symbols}
         self._last_message: dict[str, str] = {}
 
     def next_message(self) -> str:

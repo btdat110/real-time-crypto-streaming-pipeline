@@ -62,13 +62,13 @@ def build_spark_session(settings: SparkJobSettings) -> SparkSession:
     )
 
 
-def read_kafka(spark: SparkSession, settings: SparkJobSettings) -> DataFrame:
+def read_kafka(spark: SparkSession, settings: SparkJobSettings, max_offsets_per_trigger: int) -> DataFrame:
     return (
         spark.readStream.format("kafka")
         .option("kafka.bootstrap.servers", settings.kafka_bootstrap_servers)
         .option("subscribe", settings.trades_topic)
         .option("startingOffsets", settings.starting_offsets)
-        .option("maxOffsetsPerTrigger", settings.max_offsets_per_trigger)
+        .option("maxOffsetsPerTrigger", max_offsets_per_trigger)
         # false: if Kafka already deleted offsets Spark has not read (Spark was
         # down longer than the topic retention), log a warning and continue
         # from the earliest available offset instead of stopping the job.
@@ -78,11 +78,14 @@ def read_kafka(spark: SparkSession, settings: SparkJobSettings) -> DataFrame:
 
 
 def start_queries(spark: SparkSession, settings: SparkJobSettings) -> list[StreamingQuery]:
-    parsed = parse_trades(read_kafka(spark, settings), settings.symbols)
+    parsed = parse_trades(read_kafka(spark, settings, settings.max_offsets_per_trigger), settings.symbols)
     trades = valid_trades(parsed)
+    # Every query has its own Kafka source anyway; the lake query gets one with
+    # a larger per-batch cap because it triggers only every few minutes.
+    lake_source = read_kafka(spark, settings, settings.lake_max_offsets_per_trigger)
     queries = [
         start_dlq_query(invalid_trades(parsed), settings),
-        start_lake_query(trades, settings),
+        start_lake_query(valid_trades(parse_trades(lake_source, settings.symbols)), settings),
     ]
 
     start_bar_query = start_postgres_query if settings.aggregate_sink == "postgres" else start_console_query

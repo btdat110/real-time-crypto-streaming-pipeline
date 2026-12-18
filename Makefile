@@ -3,7 +3,7 @@ COMPOSE := docker compose
 
 .DEFAULT_GOAL := help
 
-.PHONY: help env up down ps logs check reset reset-db test test-unit test-integration test-spark lint consume dlq spark-image verify-binance lake-ls lake-stats check-dashboard
+.PHONY: help env up down ps logs check reset reset-db test test-unit test-integration test-spark lint consume dlq spark-image verify-binance lake-ls lake-stats check-dashboard reconcile failure-test bench
 
 help: ## List available commands
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -17,8 +17,14 @@ INIT_JOBS := kafka-init minio-init
 up: ## Build images and start the stack
 	$(COMPOSE) up -d --build
 # `up --wait` reports a one-shot job that exited (even with code 0) as a
-# failure, so wait for the jobs' exit codes and the services' health separately.
-	$(COMPOSE) wait $(INIT_JOBS)
+# failure, so check the jobs' exit codes and the services' health separately.
+# `docker wait` (unlike `compose wait`) also returns the exit code of a job
+# that has already finished.
+	@for job in $(INIT_JOBS); do \
+		code=$$(docker wait $$($(COMPOSE) ps -a -q $$job)); \
+		if [ "$$code" != 0 ]; then echo "$$job exited with $$code"; exit 1; fi; \
+		echo "$$job finished"; \
+	done
 	$(COMPOSE) up -d --wait $(LONG_RUNNING)
 
 down: ## Stop the stack, keep the data volumes
@@ -93,6 +99,18 @@ lake-stats: ## Read the lake back through S3A: rows, files, duplicates, gaps
 	docker run --rm --network $(COMPOSE_NETWORK) --env-file .env -e TZ=UTC \
 		-e SPARK_DB_USER=unused -e SPARK_DB_PASSWORD=unused \
 		-e PYTHONPATH=/repo -v $(CURDIR):/repo -w /repo --entrypoint python $(SPARK_IMAGE) scripts/inspect_lake.py
+
+bench: ## Throughput/latency benchmark (stack must run with PRODUCER_SOURCE=sample)
+	python3 benchmarks/run_benchmark.py $(args)
+
+failure-test: ## Break Spark, Postgres, Kafka and MinIO in turn, then reconcile lake and Postgres
+	python3 scripts/failure_tests.py $(args)
+
+reconcile: ## Recompute closed windows from the lake and compare with Postgres, column by column
+	docker run --rm --network $(COMPOSE_NETWORK) --env-file .env -e TZ=UTC \
+		-e SPARK_DB_USER=unused -e SPARK_DB_PASSWORD=unused \
+		-e PYTHONPATH=/repo -v $(CURDIR):/repo -w /repo --entrypoint python $(SPARK_IMAGE) \
+		scripts/reconcile_lake_postgres.py
 
 lake-ls: ## List raw Parquet files in the data lake with sizes
 	@set -a; source .env; set +a; \

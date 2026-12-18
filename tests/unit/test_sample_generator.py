@@ -89,3 +89,15 @@ def test_duplicates_are_byte_identical_copies():
     for key in repeated:
         copies = {m for m, k in zip(messages, trade_keys, strict=True) if k == key}
         assert len(copies) == 1
+
+
+def test_a_later_run_never_reuses_trade_ids():
+    def ids(start_time_ms):
+        generator = SampleTradeGenerator(
+            ("BTCUSDT",), seed=1, start_time_ms=start_time_ms, events_per_second=1000
+        )
+        return {json.loads(generator.next_message())["data"]["t"] for _ in range(500)}
+
+    first, second = ids(1_700_000_000_000), ids(1_700_000_000_500)
+
+    assert first.isdisjoint(second)

@@ -23,8 +23,12 @@ class SparkJobSettings:
     # checkpoint always resumes from the offsets stored in it.
     starting_offsets: str
     # Caps a micro-batch while catching up after downtime, so one huge batch
-    # does not run out of memory.
+    # does not run out of memory. It also caps throughput: a query reads at
+    # most cap / trigger interval messages per second, so the cap must be
+    # above peak rate x trigger interval. The lake query has a longer trigger
+    # and therefore its own, larger cap.
     max_offsets_per_trigger: int
+    lake_max_offsets_per_trigger: int
     fail_on_data_loss: bool
     watermark_delay: str
     aggregate_trigger: str
@@ -95,6 +99,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> SparkJobSettings:
         symbols=symbols,
         starting_offsets=starting_offsets,
         max_offsets_per_trigger=_positive_int(env, "KAFKA_MAX_OFFSETS_PER_TRIGGER", "100000"),
+        lake_max_offsets_per_trigger=_positive_int(env, "LAKE_MAX_OFFSETS_PER_TRIGGER", "1500000"),
         fail_on_data_loss=_bool(env, "KAFKA_FAIL_ON_DATA_LOSS", "false"),
         watermark_delay=_get(env, "WATERMARK_DELAY", "1 minute"),
         aggregate_trigger=_get(env, "AGGREGATE_TRIGGER_INTERVAL", "10 seconds"),
