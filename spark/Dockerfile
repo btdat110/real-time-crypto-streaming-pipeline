@@ -22,7 +22,10 @@ RUN pip install -r /tmp/requirements.txt \
     && JARS_DIR="$(python -c 'import os, pyspark; print(os.path.join(os.path.dirname(pyspark.__file__), "jars"))')" \
     && grep -v '^#' /tmp/jars.sha256 | grep . | while read -r sha path; do \
          file="$JARS_DIR/$(basename "$path")"; \
-         curl -fsSL "https://repo1.maven.org/maven2/$path" -o "$file"; \
+         # Maven Central rate-limits shared CI runner IPs (HTTP 429); --retry
+         # retries 429 and 5xx, honouring Retry-After.
+         curl -fsSL --retry 6 --retry-delay 10 --retry-connrefused \
+           "https://repo1.maven.org/maven2/$path" -o "$file"; \
          echo "$sha  $file" | sha256sum -c - || exit 1; \
        done
 
