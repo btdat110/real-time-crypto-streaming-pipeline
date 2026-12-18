@@ -1,5 +1,5 @@
 #!/bin/bash
-# Verifies that the Phase 1 infrastructure is up and configured as expected.
+# Verifies that the infrastructure is up and configured as expected.
 # Exits non-zero on the first failed check. Run with: make check
 set -uo pipefail
 

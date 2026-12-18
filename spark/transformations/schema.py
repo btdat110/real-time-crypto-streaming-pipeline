@@ -38,7 +38,7 @@ TRADE_JSON_SCHEMA = StructType(
 PRICE_TYPE = DecimalType(18, 8)
 QUANTITY_TYPE = DecimalType(18, 8)
 
-# Columns of a validated trade, in order. Shared by the aggregation and (Phase 4)
+# Columns of a validated trade, in order. Shared by the aggregation and
 # the raw data lake sink, so both see the same schema.
 TRADE_COLUMNS = [
     "symbol",
