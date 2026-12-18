@@ -11,6 +11,11 @@ The pipeline is verified against an external source of truth: closed windows
 are compared with Binance's official klines, and the bars are recomputed from
 the raw lake after fault injection.
 
+![Grafana dashboard: BTCUSDT 1-minute candlesticks, data freshness per symbol, quote volume and streaming query health](docs/images/dashboard-overview.png)
+
+*The provisioned Grafana dashboard on live Binance data (2026-12-18, last hour,
+UTC). The full dashboard is shown in [Dashboard](#dashboard).*
+
 - [Objectives](#objectives)
 - [Architecture](#architecture)
 - [Technology stack](#technology-stack)
@@ -267,6 +272,8 @@ Filters: **symbol**, **window size** (1m/5m) and **streaming query**.
 | Latency | newest trade -> Postgres commit, per batch and p50/p95/max |
 | Throughput | input rows/s, rows per batch, batch duration |
 | Streaming internals | Kafka lag, watermark delay, late rows dropped, DLQ count, state store size |
+
+![All panels of the Grafana dashboard: market data, query status, latency, Kafka lag, throughput, batch duration, watermark delay, late rows, DLQ count, state size and rows per batch](docs/images/dashboard-full.png)
 
 Every panel has a description (the (i) icon) of what its number measures and
 what it misses. The latency and Kafka lag panels cannot show an outage,
